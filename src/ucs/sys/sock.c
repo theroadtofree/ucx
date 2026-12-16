@@ -24,6 +24,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <string.h>
+#include <stdlib.h>
 
 
 #define UCS_NETIF_DIR                    "/sys/class/net"
@@ -226,6 +227,42 @@ ucs_status_t ucs_socket_create(int domain, int type, int protocol, int *fd_p)
 
     *fd_p = fd;
     return UCS_OK;
+}
+
+/* MPTCP support: UCX_TCP_MPTCP=y makes UCX's stream sockets MPTCP-first
+ * (IPPROTO_MPTCP), falling back to plain TCP when the kernel refuses the
+ * protocol (EPROTONOSUPPORT: no MPTCP in the kernel, or
+ * net.mptcp.enabled=0). An MPTCP peer interoperates with a plain-TCP peer
+ * through the kernel's per-connection fallback, so a mixed rollout is safe;
+ * actual subflows additionally need the usual path-manager endpoint/limits
+ * config in the containers. The env is read on every call: socket creation
+ * is rare and this keeps the flag live without an init hook. */
+#ifndef IPPROTO_MPTCP
+#define IPPROTO_MPTCP 262 /* IANA-assigned; older libc headers lack it */
+#endif
+
+static int ucs_socket_mptcp_enabled(void)
+{
+    const char *env = getenv("UCX_TCP_MPTCP");
+
+    return (env != NULL) &&
+           (!strcmp(env, "y") || !strcmp(env, "Y") || !strcmp(env, "1") ||
+            !strcmp(env, "yes") || !strcmp(env, "YES"));
+}
+
+ucs_status_t ucs_socket_create_stream(int domain, int *fd_p)
+{
+    if (ucs_socket_mptcp_enabled()) {
+        int fd = socket(domain, SOCK_STREAM, IPPROTO_MPTCP);
+        if (fd >= 0) {
+            *fd_p = fd;
+            return UCS_OK;
+        }
+        /* Kernel without MPTCP: fall back to plain TCP. Any error from the
+         * MPTCP attempt reaches the plain path below, which reports it. */
+    }
+
+    return ucs_socket_create(domain, SOCK_STREAM, 0, fd_p);
 }
 
 ucs_status_t ucs_socket_setopt(int fd, int level, int optname,
@@ -472,7 +509,7 @@ ucs_status_t ucs_socket_server_init(const struct sockaddr *saddr, socklen_t sock
 
     /* Create the server socket for accepting incoming connections */
     fd     = -1; /* Suppress compiler warning */
-    status = ucs_socket_create(saddr->sa_family, SOCK_STREAM, 0, &fd);
+    status = ucs_socket_create_stream(saddr->sa_family, &fd);
     if (status != UCS_OK) {
         goto err;
     }

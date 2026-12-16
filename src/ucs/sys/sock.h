@@ -120,6 +120,20 @@ ucs_status_t ucs_socket_create(int domain, int type, int protocol, int *fd_p);
 
 
 /**
+ * Create a stream socket, MPTCP-first when UCX_TCP_MPTCP is enabled
+ * (y/yes/1). Falls back to plain TCP when the kernel refuses IPPROTO_MPTCP
+ * (no MPTCP support or net.mptcp.enabled=0); MPTCP peers interoperate with
+ * plain-TCP peers through the kernel's per-connection fallback.
+ *
+ * @param [in]   domain     Communication domain (AF_INET/AF_INET6).
+ * @param [out]  fd_p        Pointer to created fd.
+ *
+ * @return UCS_OK on success or UCS_ERR_IO_ERROR on failure.
+ */
+ucs_status_t ucs_socket_create_stream(int domain, int *fd_p);
+
+
+/**
  * Set options on socket.
  *
  * @param [in]   fd          Socket fd.
